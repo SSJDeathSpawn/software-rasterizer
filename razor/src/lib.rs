@@ -4,9 +4,8 @@ pub mod math;
 pub mod object;
 pub mod view;
 
-use color::Color;
 pub use draw::*;
-use math::{Mat4, Vec3};
+use math::Mat4;
 
 #[derive(Default, Debug, Clone)]
 pub struct Canvas {
