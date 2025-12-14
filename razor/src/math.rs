@@ -254,6 +254,17 @@ impl Mat4 {
     pub fn new(rows: [[f32; 4]; 4]) -> Self {
         Mat4 { inner: rows }
     }
+
+    pub fn identity() -> Self {
+        Mat4 {
+            inner: [
+                [1., 0., 0., 0.],
+                [0., 1., 0., 0.],
+                [0., 0., 1., 0.],
+                [0., 0., 0., 1.],
+            ],
+        }
+    }
 }
 
 impl Mul for Mat4 {

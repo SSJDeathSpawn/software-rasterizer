@@ -329,14 +329,12 @@ fn normalize_triangle2d(
 //         .into_iter()
 //         .map(|v| v + centre.extend_vec4(0.))
 //         .collect();
-//     dbg!(&v_world);
 //     let v_clip: Vec<Vec4> = v_world.into_iter().map(|v| v * proj).collect();
 //     let v_ndc: Vec<Vec3> = v_clip
 //         .iter()
 //         .map(|v| Vec3::new(v.x, v.y, v.z) / v.w)
 //         .collect();
 //
-//     dbg!(&v_ndc);
 //
 //     let screen = v_ndc
 //         .into_iter()
@@ -356,183 +354,146 @@ fn normalize_triangle2d(
 //     }
 // }
 
+struct Bounds3D {
+    lx: f32,
+    ly: f32,
+    lz: f32,
+    hx: f32,
+    hy: f32,
+    hz: f32,
+}
+
+fn normalize_triangle3d(
+    canvas: &Canvas,
+    Vec3 {
+        x: x0,
+        y: y0,
+        z: z0,
+    }: &Vec3,
+    Vec3 {
+        x: x1,
+        y: y1,
+        z: z1,
+    }: &Vec3,
+    Vec3 {
+        x: x2,
+        y: y2,
+        z: z2,
+    }: &Vec3,
+) -> Bounds3D {
+    let lx = [*x0, *x1, *x2].into_iter().reduce(f32::min).unwrap();
+    let hx = [*x0, *x1, *x2].into_iter().reduce(f32::max).unwrap();
+    let ly = [*y0, *y1, *y2].into_iter().reduce(f32::min).unwrap();
+    let hy = [*y0, *y1, *y2].into_iter().reduce(f32::max).unwrap();
+    let lz = [*z0, *z1, *z2].into_iter().reduce(f32::min).unwrap();
+    let hz = [*z0, *z1, *z2].into_iter().reduce(f32::max).unwrap();
+    assert!(
+        lx >= 0.
+            && ly >= 0.
+            && lz >= 0.
+            && hx < canvas.width as f32
+            && hy < canvas.height as f32
+            && lz <= 1.
+    );
+    Bounds3D {
+        lx,
+        ly,
+        lz,
+        hx,
+        hy,
+        hz,
+    }
+}
+
+pub fn triangle3d(
+    canvas: &mut Canvas,
+    v0 @ Vec3 { x: x0, y: y0, .. }: &Vec3,
+    v1 @ Vec3 { x: x1, y: y1, .. }: &Vec3,
+    v2 @ Vec3 { x: x2, y: y2, .. }: &Vec3,
+    col1: u32,
+    col2: u32,
+    col3: u32,
+) {
+    let Bounds3D { lx, ly, hx, hy, .. } = normalize_triangle3d(canvas, v0, v1, v2);
+    let col1 = Color::from_argb(&col1);
+    let col2 = Color::from_argb(&col2);
+    let col3 = Color::from_argb(&col3);
+
+    let det = (x0 - x2) * (y1 - y2) - (x1 - x2) * (y0 - y2);
+    for y in ly as isize..=hy as isize {
+        for x in lx as isize..=hx as isize {
+            let u1 = (y1 - y2) * (x as f32 - x2) + (x2 - x1) * (y as f32 - y2);
+            let u2 = (y2 - y0) * (x as f32 - x2) + (x0 - x2) * (y as f32 - y2);
+            let u3 = det - u1 - u2;
+            let z = weighted_z(v0.z, v1.z, v2.z, u1, u2, u3);
+            if canvas.get_z(x as usize, y as usize) <= z {
+                continue;
+            }
+            let u1_in = u1.signum() == det.signum() || u1 == 0.;
+            let u2_in = u2.signum() == det.signum() || u2 == 0.;
+            let u3_in = u3.signum() == det.signum() || u3 == 0.;
+            if u1_in && u2_in && u3_in {
+                let col = Color::mix([col1, col2, col3], [u1, u2, u3]);
+                canvas.set(x as usize, y as usize, col.as_argb());
+            }
+        }
+    }
+}
+
+fn weighted_z(z1: f32, z2: f32, z3: f32, u1: f32, u2: f32, u3: f32) -> f32 {
+    z1 * u1 + z2 * u2 + z3 * u3
+}
+
 pub fn draw_3d(canvas: &mut Canvas, Camera { proj, view }: &Camera, obj: &Object) {
-    let v_points = obj.mesh.vertices.clone();
-    let v_world: Vec<Vec4> = v_points
+    // let v_points = obj
+    //     .mesh
+    //     .vertices
+    //     .clone()
+    //     .into_iter()
+    //     .map(|v| v.position)
+    //     .collect_vec();
+    // let v_world: Vec<Vec4> = v_points
+    //     .into_iter()
+    //     .map(|v| (obj.transform.translation + obj.transform.rotation.to_mat() * v).extend_vec4(1.))
+    //     .collect();
+    // let v_clip: Vec<Vec4> = v_world.into_iter().map(|v| *proj * v).collect();
+    // let v_ndc: Vec<Vec3> = v_clip
+    //     .into_iter()
+    //     .map(|v| Vec3::new(v.x, v.y, v.z) / v.w)
+    //     .collect();
+    // dbg!(v_ndc);
+
+    let v_ndc = obj
+        .mesh
+        .vertices
+        .clone()
         .into_iter()
-        .map(|v| (obj.transform.translation + obj.transform.rotation.to_mat() * v).extend_vec4(1.))
-        .collect();
-    let v_clip: Vec<Vec4> = v_world.into_iter().map(|v| *proj * v).collect();
-    let v_ndc: Vec<Vec3> = v_clip
-        .into_iter()
-        .map(|v| Vec3::new(v.x, v.y, v.z) / v.w)
-        .collect();
+        .map(|v| {
+            let v_point = v.position;
+            let v_world = (obj.transform.translation + obj.transform.rotation.to_mat() * v_point)
+                .extend_vec4(1.);
+            let v_view = *view * v_world;
+            let v_clip = *proj * v_view;
+            Vec3::new(v_clip.x, v_clip.y, v_clip.z) / v_clip.w
+        })
+        .collect_vec();
 
     let screen = v_ndc
         .into_iter()
-        .map(|v| {
-            Vec3::new(
-                (v.x * 0.5 + 0.5) * canvas.width as f32,          // x
-                (1.0 - (v.y * 0.5 + 0.5)) * canvas.height as f32, // y flip
-                v.z,
-            )
-        })
+        .map(|v| Vec3::new(v.x * canvas.width as f32, v.y * canvas.height as f32, v.z))
         .collect_vec();
 
     for [i1, i2, i3] in &obj.mesh.indices {
         let get_point = |i: &usize| screen.get(*i).expect("No vertex with index");
+        let get_colour = |i: &usize| {
+            obj.mesh
+                .vertices
+                .get(*i)
+                .expect("No vertex with index")
+                .colour
+        };
         let [p1, p2, p3] = [get_point(i1), get_point(i2), get_point(i3)];
-        triangle2d_3c(
-            canvas,
-            Point(p1.x as usize, p1.y as usize),
-            Point(p2.x as usize, p2.y as usize),
-            Point(p3.x as usize, p3.y as usize),
-            obj.material.as_argb(),
-            obj.material.as_argb(),
-            obj.material.as_argb(),
-        );
+        let [c1, c2, c3] = [get_colour(i1), get_colour(i2), get_colour(i3)];
+        triangle3d(canvas, p1, p2, p3, c1.as_argb(), c2.as_argb(), c3.as_argb());
     }
 }
-
-// pub fn spinning_cube3d_hollow(
-//     canvas: &mut Canvas,
-//     proj: Mat4,
-//     side: f32,
-//     centre: Vec3,
-//     angle: f32,
-//     thickness: usize,
-//     col: u32,
-// ) {
-//     pub const CUBE_EDGES: &[[usize; 2]] = &[
-//         // X edges
-//         [0, 4],
-//         [1, 5],
-//         [2, 6],
-//         [3, 7],
-//         // Y edges
-//         [0, 2],
-//         [1, 3],
-//         [4, 6],
-//         [5, 7],
-//         // Z edges
-//         [0, 1],
-//         [2, 3],
-//         [4, 5],
-//         [6, 7],
-//     ];
-//
-//     let rot_matrix = rot_mat(angle);
-//
-//     let v_points = gen_cube_pts(side);
-//     let v_world: Vec<Vec4> = v_points
-//         .into_iter()
-//         .map(|v| (v * rot_matrix) + centre.extend_vec4(0.))
-//         .collect();
-//
-//     // dbg!(&v_world);
-//
-//     let v_clip: Vec<Vec4> = v_world.into_iter().map(|v| v * proj).collect();
-//     let v_ndc: Vec<Vec3> = v_clip
-//         .iter()
-//         .map(|v| Vec3::new(v.x, v.y, v.z) / v.w)
-//         .collect();
-//
-//     // dbg!(&v_ndc);
-//
-//     let screen = v_ndc
-//         .into_iter()
-//         .map(|v| {
-//             Vec3::new(
-//                 (v.x * 0.5 + 0.5) * canvas.width as f32,          // x
-//                 (1.0 - (v.y * 0.5 + 0.5)) * canvas.height as f32, // y flip
-//                 v.z,
-//             )
-//         })
-//         .collect_vec();
-//
-//     for [i1, i2] in CUBE_EDGES {
-//         let p1 = Point(screen[*i1].x as usize, screen[*i1].y as usize);
-//         let p2 = Point(screen[*i2].x as usize, screen[*i2].y as usize);
-//         line2d(canvas, p1, p2, thickness, col);
-//     }
-// }
-
-// pub fn spinning_cube3d(
-//     canvas: &mut Canvas,
-//     proj: Mat4,
-//     side: f32,
-//     centre: Vec3,
-//     angle: f32,
-//     col: u32,
-// ) {
-//     pub const CUBE_TRIS: &[[usize; 3]] = &[
-//         // +X face
-//         [0, 1, 3],
-//         [0, 3, 2],
-//         // -X face
-//         [4, 6, 7],
-//         [4, 7, 5],
-//         // +Y face
-//         [0, 4, 5],
-//         [0, 5, 1],
-//         // -Y face
-//         [2, 3, 7],
-//         [2, 7, 6],
-//         // +Z face
-//         [0, 2, 6],
-//         [0, 6, 4],
-//         // -Z face
-//         [1, 5, 7],
-//         [1, 7, 3],
-//     ];
-//     pub const CUBE_EDGES: &[[usize; 2]] = &[
-//         // X edges
-//         [0, 4],
-//         [1, 5],
-//         [2, 6],
-//         [3, 7],
-//         // Y edges
-//         [0, 2],
-//         [1, 3],
-//         [4, 6],
-//         [5, 7],
-//         // Z edges
-//         [0, 1],
-//         [2, 3],
-//         [4, 5],
-//         [6, 7],
-//     ];
-//
-//     let rot_matrix = rot_mat(angle);
-//
-//     let v_points = gen_cube_pts(side);
-//     let v_world: Vec<Vec4> = v_points
-//         .into_iter()
-//         .map(|v| (v * rot_matrix) + centre.extend_vec4(0.))
-//         .collect();
-//     // dbg!(&v_world);
-//     let v_clip: Vec<Vec4> = v_world.into_iter().map(|v| v * proj).collect();
-//     let v_ndc: Vec<Vec3> = v_clip
-//         .iter()
-//         .map(|v| Vec3::new(v.x, v.y, v.z) / v.w)
-//         .collect();
-//
-//     // dbg!(&v_ndc);
-//
-//     let screen = v_ndc
-//         .into_iter()
-//         .map(|v| {
-//             Vec3::new(
-//                 (v.x * 0.5 + 0.5) * canvas.width as f32,          // x
-//                 (1.0 - (v.y * 0.5 + 0.5)) * canvas.height as f32, // y flip
-//                 v.z,
-//             )
-//         })
-//         .collect_vec();
-//
-//     for [i1, i2] in CUBE_EDGES {
-//         let p1 = Point(screen[*i1].x as usize, screen[*i1].y as usize);
-//         let p2 = Point(screen[*i2].x as usize, screen[*i2].y as usize);
-//         line2d(canvas, p1, p2, 3, col);
-//     }
-// }

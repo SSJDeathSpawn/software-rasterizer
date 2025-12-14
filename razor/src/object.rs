@@ -16,9 +16,15 @@ pub struct Camera {
     pub view: Mat4,
 }
 
+#[derive(Default, Debug, Clone)]
+pub struct World {
+    pub camera: Camera,
+    pub objects: Vec<Object>,
+}
+
 #[derive(Debug, Clone)]
 pub struct Mesh {
-    pub vertices: Vec<Vec3>,
+    pub vertices: Vec<Vertex>,
     pub indices: Vec<[usize; 3]>,
 }
 
@@ -26,6 +32,12 @@ pub struct Mesh {
 pub struct Transform {
     pub translation: Vec3,
     pub rotation: Rotation,
+}
+
+#[derive(Default, Debug, Clone, Copy)]
+pub struct Vertex {
+    pub position: Vec3,
+    pub colour: Color,
 }
 
 #[derive(Debug, Clone, Copy)]

@@ -43,6 +43,32 @@ impl Color {
         Color::new(r as u8, g as u8, b as u8, a_byte as u8)
     }
 
+    pub fn blend(src: Self, dest: Self) -> Self {
+        let a = src.a as f32 / 255.;
+        let dest_a = dest.a as f32 / 255.;
+
+        let r = a * src.r as f32 / 255.;
+        let g = a * src.g as f32 / 255.;
+        let b = a * src.b as f32 / 255.;
+
+        let dest_r = (1. - a) * dest.r as f32 / 255.;
+        let dest_g = (1. - a) * dest.g as f32 / 255.;
+        let dest_b = (1. - a) * dest.b as f32 / 255.;
+
+        let res_r = (r + dest_r) * 255.;
+        let res_g = (g + dest_g) * 255.;
+        let res_b = (b + dest_b) * 255.;
+
+        let res_a = (a + (1. - a) * dest_a) * 255.;
+
+        Color {
+            r: res_r as u8,
+            g: res_g as u8,
+            b: res_b as u8,
+            a: res_a as u8,
+        }
+    }
+
     pub fn as_rgba(&self) -> u32 {
         (self.r as u32) << 24 | (self.g as u32) << 16 | (self.b as u32) << 8 | self.a as u32
     }
@@ -53,6 +79,10 @@ impl Color {
 
     pub fn as_argb(&self) -> u32 {
         (self.a as u32) << 24 | (self.r as u32) << 16 | (self.g as u32) << 8 | self.b as u32
+    }
+
+    pub fn as_rgb(&self) -> [u8; 3] {
+        [self.r, self.g, self.b]
     }
 
     pub fn from_rgba(rgba: &u32) -> Self {

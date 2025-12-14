@@ -18,6 +18,29 @@ pub fn perspective_proj(
         [0., 0., -1., 0.],
     ])
 }
+pub fn perspective_proj_new(
+    near_plane: f32,
+    far_plane: f32,
+    aspect_ratio: f32,
+    vertical_fov: f32,
+) -> Mat4 {
+    Mat4::new([
+        [
+            -1. / (2. * aspect_ratio * (vertical_fov / 2.).tan()),
+            0.,
+            -1. / 2.,
+            0.,
+        ],
+        [0., 1. / (2. * (vertical_fov / 2.).tan()), -1. / 2., 0.],
+        [
+            0.,
+            0.,
+            (far_plane) / (near_plane - far_plane),
+            (near_plane * far_plane) / (near_plane - far_plane),
+        ],
+        [0., 0., -1., 0.],
+    ])
+}
 
 pub fn rot_mat(angle: f32) -> Mat4 {
     Mat4::new([

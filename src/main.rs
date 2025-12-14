@@ -1,32 +1,47 @@
 mod handlers;
-use std::fs::File;
+use std::{
+    f32::consts::PI,
+    fs::{File, OpenOptions, write},
+    io::{Write, stdout},
+    time::Instant,
+};
 
 use memmap2::MmapMut;
 use razor::{
-    Canvas,
+    Canvas, Point,
     color::Color,
     math::{Mat4, Vec3, Vec4},
-    object::{Camera, Mesh, Object, Rotation, Transform},
+    object::{Camera, Mesh, Object, Rotation, Transform, Vertex, World},
 };
 use wayland_client::{
-    Connection, QueueHandle,
-    protocol::{wl_buffer, wl_surface},
+    Connection, Proxy, QueueHandle,
+    protocol::{wl_buffer, wl_callback, wl_surface},
 };
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 
 const WIDTH: usize = 16 * 90;
 const HEIGHT: usize = 9 * 90;
+const BG_COLOUR: Color = Color {
+    r: 13,
+    g: 4,
+    b: 56,
+    a: 255,
+};
 
 #[derive(Debug, Default)]
-struct State {
+pub(crate) struct State {
     running: bool,
     base_surface: Option<wl_surface::WlSurface>,
     buffer: Option<wl_buffer::WlBuffer>,
     wm_base: Option<xdg_wm_base::XdgWmBase>,
     shm_file: Option<File>,
     mmap: Option<MmapMut>,
+    frame_callback: Option<wl_callback::WlCallback>,
     xdg_surface: Option<(xdg_surface::XdgSurface, xdg_toplevel::XdgToplevel)>,
     configured: bool,
+    screen: Canvas,
+    world: World,
+    last_frame: u32,
 }
 
 impl State {
@@ -41,22 +56,25 @@ impl State {
         toplevel.set_min_size(WIDTH as i32, HEIGHT as i32);
 
         base_surface.commit();
+        if self.frame_callback.is_none() {
+            self.frame_callback = Some(base_surface.frame(qh, ()));
+        }
 
         self.xdg_surface = Some((xdg_surface, toplevel));
     }
 }
 
-const STAR: [(usize, usize); 10] = [
-    (820, 405),
-    (776, 363),
-    (750, 309),
-    (698, 338),
-    (639, 346),
-    (650, 405),
-    (639, 463),
-    (698, 471),
-    (750, 500),
-    (776, 446),
+const STAR: [Point; 10] = [
+    Point(820, 405),
+    Point(776, 363),
+    Point(750, 309),
+    Point(698, 338),
+    Point(639, 346),
+    Point(650, 405),
+    Point(639, 463),
+    Point(698, 471),
+    Point(750, 500),
+    Point(776, 446),
 ];
 
 const OUTER: [(usize, usize); 5] = [(820, 405), (750, 309), (639, 346), (639, 463), (750, 500)];
@@ -112,27 +130,41 @@ fn main() {
         ..Default::default()
     };
 
-    let mut screen = Canvas::new(WIDTH, HEIGHT);
-    let bg_color = Color::new(13, 4, 56, 255);
-    screen.clear(bg_color.as_argb());
+    state.screen = Canvas::new(WIDTH, HEIGHT);
+    state.screen.clear(BG_COLOUR.as_argb());
 
     let line_col = Color::new(255, 250, 214, 255);
 
-    let proj = razor::view::perspective_proj(0.1, 1000.0, 16.0 / 9.0, 70.0);
-    let mut t = 0.;
-    dbg!(proj);
+    let proj = razor::view::perspective_proj_new(0.1, 1000.0, 16.0 / 9.0, 70.0);
 
     let pts = gen_cube_pts(2.);
 
-    let mut cube = Object {
+    let mut rot_col = 0;
+
+    let cube = Object {
         mesh: Mesh {
-            vertices: pts.into_iter().map(|v| Vec3::new(v.x, v.y, v.z)).collect(),
+            vertices: pts
+                .into_iter()
+                .map(|v| {
+                    let col = match rot_col {
+                        0 => Color::new(255, 0, 0, 255),
+                        1 => Color::new(0, 255, 0, 255),
+                        2 => Color::new(0, 0, 255, 255),
+                        _ => unreachable!(),
+                    };
+                    rot_col = (rot_col + 1) % 3;
+                    Vertex {
+                        position: Vec3::new(v.x, v.y, v.z),
+                        colour: col,
+                    }
+                })
+                .collect(),
             indices: CUBE_TRIS.to_vec(),
         },
         transform: Transform {
             translation: Vec3 {
                 x: 0.,
-                y: -1.5,
+                y: 1.5,
                 z: -10.0,
             },
             ..Default::default()
@@ -142,24 +174,16 @@ fn main() {
 
     let camera = Camera {
         proj,
-        view: Mat4::new([
-            [1., 0., 0., 0.],
-            [0., 1., 0., 0.],
-            [0., 0., 1., 0.],
-            [0., 0., 0., 1.],
-        ]),
+        view: Mat4::identity(),
     };
+
+    state.world.camera = camera;
+    state.world.objects.push(cube);
 
     while state.running {
         event_queue.blocking_dispatch(&mut state).unwrap();
         if state.configured && state.mmap.is_some() {
-            let mmap = state.mmap.as_mut().unwrap();
-            unsafe { screen.copy(mmap.as_mut_ptr() as *mut u32) };
-
-            let surface = state.base_surface.as_ref().unwrap();
-            let buffer = state.buffer.as_ref().unwrap();
-            surface.attach(Some(buffer), 0, 0);
-            surface.commit();
+            // Render Loop BEGIN
             // let p0 = (WIDTH / 2 - 100, HEIGHT / 2 - 100);
             // let p1 = (WIDTH / 2 + 100, HEIGHT / 2 + 100);
             // razor::polygon2d(&mut screen, &STAR, true, line_col.as_argb());
@@ -174,24 +198,70 @@ fn main() {
             //     0xFF00FF00,
             //     0xFF0000FF,
             // );
-            //
-            screen.clear(bg_color.as_argb());
-            cube.transform.rotation = Rotation::new(Vec3::new(0., 1., 0.), t);
-            razor::draw_3d(&mut screen, &camera, &cube);
-            // razor::spinning_cube3d(
-            //     &mut screen,
-            //     proj,
-            //     2., // side length
-            //     razor::math::Vec3 {
-            //         x: 0.,
-            //         y: -1.5,
-            //         z: -10.0,
-            //     },
-            //     t,
-            //     line_col.as_argb(),
-            // );
 
-            t += 0.03;
+            // if idx < 65 {
+            //     let mut options = OpenOptions::new();
+            //     options.write(true).create(true);
+            //     let mut file = options
+            //         .open(format!("img{idx}.ppm"))
+            //         .expect("Could not open file");
+            //     file.write_fmt(format_args!("P6\n{} {}\n255\n", WIDTH, HEIGHT))
+            //         .expect("Could not write");
+            //
+            //     file.write_all(
+            //         &screen
+            //             .pixels
+            //             .iter()
+            //             .flat_map(|v| Color::from_argb(v).as_rgb())
+            //             .collect::<Vec<u8>>(),
+            //     )
+            //     .expect("Could not write pixels");
+            //     idx += 1;
+            // }
+            // // razor::spinning_cube3d(
+            // //     &mut screen,
+            // //     proj,
+            // //     2., // side length
+            // //     razor::math::Vec3 {
+            // //         x: 0.,
+            // //         y: -1.5,
+            // //         z: -10.0,
+            // //     },
+            // //     t,
+            // //     line_col.as_argb(),
+            // // );
+            // //
+            // //
+            // t += 0.03;
+            // //Render loop END
+            // //Put on screen
+
+            // let mmap = state.mmap.as_mut().unwrap();
+            // unsafe { screen.copy(mmap.as_mut_ptr() as *mut u32) };
+            //
+            // let surface = state.base_surface.as_ref().unwrap();
+            // let buffer = state.buffer.as_ref().unwrap();
+            // surface.attach(Some(buffer), 0, 0);
+            // surface.commit();
         }
     }
+}
+
+pub(crate) fn draw(state: &mut State, timestamp: u32) {
+    let start = Instant::now();
+    let timef = timestamp as f32 / 1000.;
+    let duration = 7.;
+    let angle = (timef - (timef / duration).floor() * duration) * 2. * PI / duration;
+    state.screen.clear(BG_COLOUR.as_argb());
+    state.world.objects.first_mut().unwrap().transform.rotation =
+        Rotation::new(Vec3::new(0., 1., 0.), angle);
+    razor::draw_3d(
+        &mut state.screen,
+        &state.world.camera,
+        state.world.objects.first().unwrap(),
+    );
+    let elapsed = Instant::now() - start;
+    let mut stdout = stdout().lock();
+    print!("\x1b[2K\rTime taken: {}ms", elapsed.as_millis());
+    stdout.flush().unwrap();
 }
